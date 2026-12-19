@@ -1,0 +1,462 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile containing PII, strictly accessible to the owner or verified administrators.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Authentication user ID (primary key)."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160,
+          "description": "Verified account email address."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Publicly shown display name."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["reporter"],
+          "description": "Self-registered role. Elevated admin privileges are verified separately."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was first recorded."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last synced."
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator membership registry document managed outside client registration.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Administrator Firebase UID."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Operational role description."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin entry was created."
+        }
+      },
+      "required": ["uid", "label", "createdAt"]
+    },
+    "Zone": {
+      "title": "Zone",
+      "description": "Municipal maintenance zone directory record (primary key for asset and fault foreign keys).",
+      "type": "object",
+      "properties": {
+        "zoneId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Primary key matching the document ID."
+        },
+        "code": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 20,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Short municipal zone code such as ZN-01."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Human-readable zone name."
+        },
+        "district": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "City district or sector name."
+        },
+        "supervisorDesk": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Operations desk identifier (non-PII)."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["municipal"],
+          "description": "Query visibility scope for authenticated staff and reporters."
+        },
+        "isActive": {
+          "type": "boolean",
+          "description": "Whether the zone currently accepts asset and fault assignments."
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the administrator who created the zone."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["zoneId", "code", "name", "district", "supervisorDesk", "visibility", "isActive", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Asset": {
+      "title": "Asset",
+      "description": "Registered physical street asset linked via foreign key zoneId to zones.",
+      "type": "object",
+      "properties": {
+        "assetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Primary key matching the document ID."
+        },
+        "assetCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Field pole or cabinet tag such as SL-1042."
+        },
+        "zoneId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Foreign key referencing /zones/{zoneId}."
+        },
+        "assetType": {
+          "type": "string",
+          "enum": ["streetlight", "signal", "bollard", "camera", "cabinet"],
+          "description": "Physical infrastructure class."
+        },
+        "streetAddress": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Public street location of the asset."
+        },
+        "latitude": {
+          "type": "number",
+          "description": "WGS84 latitude between -90 and 90."
+        },
+        "longitude": {
+          "type": "number",
+          "description": "WGS84 longitude between -180 and 180."
+        },
+        "wattage": {
+          "type": "number",
+          "description": "Rated power load in watts (0 to 5000)."
+        },
+        "installYear": {
+          "type": "number",
+          "description": "Commissioning year (1980 to 2035)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["operational", "fault_reported", "maintenance", "decommissioned"],
+          "description": "Current asset operational status."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["municipal"],
+          "description": "Query visibility scope for authenticated users."
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the administrator who registered the asset."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["assetId", "assetCode", "zoneId", "assetType", "streetAddress", "latitude", "longitude", "wattage", "installYear", "status", "visibility", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Fault": {
+      "title": "Fault",
+      "description": "Smart street fault report record linked to zones and assets via foreign keys.",
+      "type": "object",
+      "properties": {
+        "faultId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Primary key matching the document ID."
+        },
+        "ticketNumber": {
+          "type": "string",
+          "minLength": 12,
+          "maxLength": 32,
+          "pattern": "^FLT-[0-9]{4}-[0-9]{3,6}$",
+          "description": "Human-readable fault ticket reference."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "description": "Short fault summary."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 1500,
+          "description": "Detailed observation and safety context."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["outage", "flickering", "physical_damage", "wiring_hazard", "signal_malfunction", "obstruction"],
+          "description": "Classification of the street fault."
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["low", "medium", "high", "critical"],
+          "description": "Operational urgency level."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["reported", "triaged", "assigned", "in_progress", "resolved", "closed"],
+          "description": "Lifecycle state (closed is terminal for non-admin updates)."
+        },
+        "zoneId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Foreign key referencing /zones/{zoneId} or 'unassigned'."
+        },
+        "zoneName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Denormalized zone label for fast table rendering."
+        },
+        "assetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Foreign key referencing /assets/{assetId} or 'unregistered'."
+        },
+        "assetCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Denormalized pole/asset code or 'Unregistered'."
+        },
+        "streetAddress": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Public street address or intersection."
+        },
+        "latitude": {
+          "type": "number",
+          "description": "WGS84 latitude between -90 and 90."
+        },
+        "longitude": {
+          "type": "number",
+          "description": "WGS84 longitude between -180 and 180."
+        },
+        "reporterUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Immutable Firebase UID of the reporting user."
+        },
+        "reporterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Public reporter display name (no email or phone)."
+        },
+        "assignedCrew": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Assigned maintenance crew identifier."
+        },
+        "resolutionNotes": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Technician summary recorded upon repair."
+        },
+        "estimatedCost": {
+          "type": "number",
+          "description": "Estimated repair cost in USD (0 to 1000000)."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["municipal"],
+          "description": "Query visibility scope for authenticated users."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when fault was filed."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when fault was last updated."
+        }
+      },
+      "required": [
+        "faultId",
+        "ticketNumber",
+        "title",
+        "description",
+        "category",
+        "severity",
+        "status",
+        "zoneId",
+        "zoneName",
+        "assetId",
+        "assetCode",
+        "streetAddress",
+        "latitude",
+        "longitude",
+        "reporterUid",
+        "reporterName",
+        "assignedCrew",
+        "resolutionNotes",
+        "estimatedCost",
+        "visibility",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FaultEvent": {
+      "title": "FaultEvent",
+      "description": "Immutable audit event recording creation, status transitions, assignments, and field notes for a fault.",
+      "type": "object",
+      "properties": {
+        "eventId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Primary key matching the document ID."
+        },
+        "faultId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Foreign key referencing parent /faults/{faultId}."
+        },
+        "action": {
+          "type": "string",
+          "enum": ["created", "status_changed", "crew_assigned", "note_added", "resolved", "reopened"],
+          "description": "Lifecycle event type."
+        },
+        "fromStatus": {
+          "type": "string",
+          "enum": ["none", "reported", "triaged", "assigned", "in_progress", "resolved", "closed"],
+          "description": "Previous fault status before event."
+        },
+        "toStatus": {
+          "type": "string",
+          "enum": ["reported", "triaged", "assigned", "in_progress", "resolved", "closed"],
+          "description": "New fault status after event."
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600,
+          "description": "Event commentary or technician note."
+        },
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase UID of the actor recording the event."
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display name of the actor (no PII email/phone)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of event."
+        }
+      },
+      "required": ["eventId", "faultId", "action", "fromStatus", "toStatus", "note", "actorUid", "actorName", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles storing email PII, restricted to owner or admin."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted admin roster checked by security rules."
+    },
+    "/zones/{zoneId}": {
+      "schema": { "$ref": "#/entities/Zone" },
+      "description": "Municipal maintenance zones referenced by assets and faults."
+    },
+    "/assets/{assetId}": {
+      "schema": { "$ref": "#/entities/Asset" },
+      "description": "Streetlights, signals, bollards, cameras, and cabinets linked to zones."
+    },
+    "/faults/{faultId}": {
+      "schema": { "$ref": "#/entities/Fault" },
+      "description": "Reported street faults with lifecycle workflow and foreign keys."
+    },
+    "/faults/{faultId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/FaultEvent" },
+      "description": "Immutable lifecycle audit log subcollection for each fault."
+    }
+  }
+}

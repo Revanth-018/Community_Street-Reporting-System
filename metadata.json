@@ -1,0 +1,6 @@
+{
+  "name": "StreetLedger",
+  "description": "Smart street fault reporting and municipal asset management system with structured schema, permanent data storage, and lifecycle audit tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-lg-6">
+    <div class="card-flat p-4">
+      <div class="btn-group w-100 mb-4" role="group">
+        <a href="{{ url_for('auth_page', mode='citizen') }}" class="btn btn-sm {{ 'btn-civic-blue' if mode == 'citizen' else 'btn-outline-secondary' }}">Citizen Login</a>
+        <a href="{{ url_for('auth_page', mode='register') }}" class="btn btn-sm {{ 'btn-civic-green' if mode == 'register' else 'btn-outline-secondary' }}">Register</a>
+        <a href="{{ url_for('auth_page', mode='admin') }}" class="btn btn-sm {{ 'btn-dark' if mode == 'admin' else 'btn-outline-secondary' }}">Admin Login</a>
+      </div>
+
+      {% if mode == 'register' %}
+        <h2 class="h5 mb-3">Citizen Registration</h2>
+        <form method="post" action="{{ url_for('register') }}">
+          <div class="mb-3"><label class="form-label">Full Name</label><input class="form-control" name="name" required /></div>
+          <div class="mb-3"><label class="form-label">Email</label><input class="form-control" type="email" name="email" required /></div>
+          <div class="mb-3"><label class="form-label">Mobile Number</label><input class="form-control" name="mobile_number" required /></div>
+          <div class="mb-3"><label class="form-label">Password</label><input class="form-control" type="password" name="password" minlength="6" required /></div>
+          <button class="btn btn-civic-green w-100" type="submit">Create Account</button>
+        </form>
+      {% elif mode == 'admin' %}
+        <h2 class="h5 mb-3">{{ 'First-Run Admin Setup' if needs_admin_setup else 'Administrator Login' }}</h2>
+        <form method="post" action="{{ url_for('admin_setup') if needs_admin_setup else url_for('admin_login') }}">
+          <div class="mb-3"><label class="form-label">Username</label><input class="form-control" name="username" required /></div>
+          <div class="mb-3"><label class="form-label">Password</label><input class="form-control" type="password" name="password" minlength="{{ 8 if needs_admin_setup else 1 }}" required /></div>
+          <button class="btn btn-dark w-100" type="submit">{{ 'Create Admin Account' if needs_admin_setup else 'Sign In as Admin' }}</button>
+        </form>
+      {% else %}
+        <h2 class="h5 mb-3">Citizen Sign In</h2>
+        <form method="post" action="{{ url_for('login') }}">
+          <div class="mb-3"><label class="form-label">Email</label><input class="form-control" type="email" name="email" required /></div>
+          <div class="mb-3"><label class="form-label">Password</label><input class="form-control" type="password" name="password" required /></div>
+          <button class="btn btn-civic-blue w-100" type="submit">Sign In</button>
+        </form>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

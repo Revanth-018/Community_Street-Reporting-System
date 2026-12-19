@@ -1,0 +1,349 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Hardened Global Helpers
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidLat(val) {
+      return (val is int || val is float) && val >= -90 && val <= 90;
+    }
+
+    function isValidLng(val) {
+      return (val is int || val is float) && val >= -180 && val <= 180;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'krevanthdattaha@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isValidString(data.email, 3, 160) &&
+        isValidString(data.displayName, 1, 80) &&
+        data.role == 'reporter' &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidZone(data) {
+      return data.keys().hasAll(['zoneId', 'code', 'name', 'district', 'supervisorDesk', 'visibility', 'isActive', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['zoneId', 'code', 'name', 'district', 'supervisorDesk', 'visibility', 'isActive', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.zoneId) &&
+        isValidString(data.code, 2, 20) &&
+        data.code.matches('^[A-Z0-9\\-]+$') &&
+        isValidString(data.name, 2, 80) &&
+        isValidString(data.district, 2, 80) &&
+        isValidString(data.supervisorDesk, 2, 80) &&
+        data.visibility == 'municipal' &&
+        data.isActive is bool &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAsset(data) {
+      return data.keys().hasAll(['assetId', 'assetCode', 'zoneId', 'assetType', 'streetAddress', 'latitude', 'longitude', 'wattage', 'installYear', 'status', 'visibility', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['assetId', 'assetCode', 'zoneId', 'assetType', 'streetAddress', 'latitude', 'longitude', 'wattage', 'installYear', 'status', 'visibility', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.assetId) &&
+        isValidString(data.assetCode, 2, 32) &&
+        data.assetCode.matches('^[A-Z0-9\\-]+$') &&
+        isValidId(data.zoneId) &&
+        data.assetType in ['streetlight', 'signal', 'bollard', 'camera', 'cabinet'] &&
+        isValidString(data.streetAddress, 3, 200) &&
+        isValidLat(data.latitude) &&
+        isValidLng(data.longitude) &&
+        (data.wattage is int || data.wattage is float) && data.wattage >= 0 && data.wattage <= 5000 &&
+        (data.installYear is int || data.installYear is float) && data.installYear >= 1980 && data.installYear <= 2035 &&
+        data.status in ['operational', 'fault_reported', 'maintenance', 'decommissioned'] &&
+        data.visibility == 'municipal' &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFault(data) {
+      return data.keys().hasAll([
+          'faultId', 'ticketNumber', 'title', 'description', 'category',
+          'severity', 'status', 'zoneId', 'zoneName', 'assetId', 'assetCode',
+          'streetAddress', 'latitude', 'longitude', 'reporterUid', 'reporterName',
+          'assignedCrew', 'resolutionNotes', 'estimatedCost', 'visibility',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'faultId', 'ticketNumber', 'title', 'description', 'category',
+          'severity', 'status', 'zoneId', 'zoneName', 'assetId', 'assetCode',
+          'streetAddress', 'latitude', 'longitude', 'reporterUid', 'reporterName',
+          'assignedCrew', 'resolutionNotes', 'estimatedCost', 'visibility',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.faultId) &&
+        isValidString(data.ticketNumber, 12, 32) &&
+        data.ticketNumber.matches('^FLT-[0-9]{4}-[0-9]{3,6}$') &&
+        isValidString(data.title, 3, 120) &&
+        isValidString(data.description, 10, 1500) &&
+        data.category in ['outage', 'flickering', 'physical_damage', 'wiring_hazard', 'signal_malfunction', 'obstruction'] &&
+        data.severity in ['low', 'medium', 'high', 'critical'] &&
+        data.status in ['reported', 'triaged', 'assigned', 'in_progress', 'resolved', 'closed'] &&
+        isValidId(data.zoneId) &&
+        isValidString(data.zoneName, 1, 80) &&
+        isValidId(data.assetId) &&
+        isValidString(data.assetCode, 1, 32) &&
+        isValidString(data.streetAddress, 3, 200) &&
+        isValidLat(data.latitude) &&
+        isValidLng(data.longitude) &&
+        isValidId(data.reporterUid) &&
+        isValidString(data.reporterName, 1, 80) &&
+        isValidOptionalString(data.assignedCrew, 80) &&
+        isValidOptionalString(data.resolutionNotes, 1000) &&
+        (data.estimatedCost is int || data.estimatedCost is float) && data.estimatedCost >= 0 && data.estimatedCost <= 1000000 &&
+        data.visibility == 'municipal' &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFaultEvent(data) {
+      return data.keys().hasAll([
+          'eventId', 'faultId', 'action', 'fromStatus', 'toStatus',
+          'note', 'actorUid', 'actorName', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'eventId', 'faultId', 'action', 'fromStatus', 'toStatus',
+          'note', 'actorUid', 'actorName', 'createdAt'
+        ]) &&
+        isValidId(data.eventId) &&
+        isValidId(data.faultId) &&
+        data.action in ['created', 'status_changed', 'crew_assigned', 'note_added', 'resolved', 'reopened'] &&
+        data.fromStatus in ['none', 'reported', 'triaged', 'assigned', 'in_progress', 'resolved', 'closed'] &&
+        data.toStatus in ['reported', 'triaged', 'assigned', 'in_progress', 'resolved', 'closed'] &&
+        isValidString(data.note, 1, 600) &&
+        isValidId(data.actorUid) &&
+        isValidString(data.actorName, 1, 80) &&
+        data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // /users/{userId} — Private PII Collection
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (userId == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        userId == request.auth.uid &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        userId == request.auth.uid &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().role == existing().role &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /admins/{adminId} — Trusted Admin Roster (read-only from client)
+    // -------------------------------------------------------------------------
+    match /admins/{adminId} {
+      allow get: if isVerified() && isValidId(adminId) && (adminId == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /zones/{zoneId} — Municipal Zone Directory (No PII)
+    // -------------------------------------------------------------------------
+    match /zones/{zoneId} {
+      allow get: if isVerified() && isValidId(zoneId) && (existing().visibility == 'municipal' || isAdmin());
+      allow list: if isVerified() && (existing().visibility == 'municipal' || isAdmin());
+      allow create: if isAdmin() &&
+        isValidId(zoneId) &&
+        isValidZone(incoming()) &&
+        incoming().zoneId == zoneId &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(zoneId) &&
+        isValidZone(incoming()) &&
+        incoming().zoneId == existing().zoneId &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'district', 'supervisorDesk', 'isActive', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(zoneId);
+    }
+
+    // -------------------------------------------------------------------------
+    // /assets/{assetId} — Registered Street Assets (FK -> /zones/{zoneId})
+    // -------------------------------------------------------------------------
+    match /assets/{assetId} {
+      allow get: if isVerified() && isValidId(assetId) && (existing().visibility == 'municipal' || isAdmin());
+      allow list: if isVerified() && (existing().visibility == 'municipal' || isAdmin());
+      allow create: if isAdmin() &&
+        isValidId(assetId) &&
+        isValidAsset(incoming()) &&
+        incoming().assetId == assetId &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/zones/$(incoming().zoneId));
+      allow update: if isAdmin() &&
+        isValidId(assetId) &&
+        isValidAsset(incoming()) &&
+        incoming().assetId == existing().assetId &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['assetCode', 'assetType', 'streetAddress', 'latitude', 'longitude', 'wattage', 'installYear', 'status', 'updatedAt'])
+        );
+      allow delete: if isAdmin() && isValidId(assetId);
+    }
+
+    // -------------------------------------------------------------------------
+    // /faults/{faultId} — Smart Street Fault Reports
+    // -------------------------------------------------------------------------
+    match /faults/{faultId} {
+      allow get: if isVerified() && isValidId(faultId) && (
+        isAdmin() ||
+        existing().reporterUid == request.auth.uid ||
+        existing().visibility == 'municipal'
+      );
+      allow list: if isVerified() && (
+        isAdmin() ||
+        existing().reporterUid == request.auth.uid ||
+        existing().visibility == 'municipal'
+      );
+      allow create: if isVerified() &&
+        isValidId(faultId) &&
+        isValidFault(incoming()) &&
+        incoming().faultId == faultId &&
+        incoming().reporterUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || incoming().status == 'reported') &&
+        (incoming().zoneId == 'unassigned' || existsAfter(/databases/$(database)/documents/zones/$(incoming().zoneId))) &&
+        (incoming().assetId == 'unregistered' || existsAfter(/databases/$(database)/documents/assets/$(incoming().assetId)));
+      allow update: if isVerified() &&
+        isValidId(faultId) &&
+        isValidFault(incoming()) &&
+        incoming().faultId == existing().faultId &&
+        incoming().ticketNumber == existing().ticketNumber &&
+        incoming().reporterUid == existing().reporterUid &&
+        incoming().reporterName == existing().reporterName &&
+        incoming().visibility == existing().visibility &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Tier 1: Admin lifecycle management (including terminal override)
+          (isAdmin() && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'assignedCrew', 'resolutionNotes', 'estimatedCost', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'severity', 'streetAddress', 'updatedAt'])
+          )) ||
+          // Tier 2: Reporter edits while fault is still in initial 'reported' state
+          (existing().reporterUid == request.auth.uid &&
+            existing().status == 'reported' &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'severity', 'streetAddress', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerified() && isValidId(faultId) && (
+        isAdmin() ||
+        (existing().reporterUid == request.auth.uid && existing().status == 'reported')
+      );
+
+      // -----------------------------------------------------------------------
+      // /faults/{faultId}/events/{eventId} — Immutable Audit Log (Master Gate)
+      // -----------------------------------------------------------------------
+      match /events/{eventId} {
+        allow get: if isVerified() &&
+          isValidId(faultId) &&
+          isValidId(eventId) &&
+          exists(/databases/$(database)/documents/faults/$(faultId)) &&
+          (
+            isAdmin() ||
+            get(/databases/$(database)/documents/faults/$(faultId)).data.visibility == 'municipal' ||
+            get(/databases/$(database)/documents/faults/$(faultId)).data.reporterUid == request.auth.uid
+          );
+        allow list: if isVerified() &&
+          exists(/databases/$(database)/documents/faults/$(faultId)) &&
+          (
+            isAdmin() ||
+            get(/databases/$(database)/documents/faults/$(faultId)).data.visibility == 'municipal' ||
+            get(/databases/$(database)/documents/faults/$(faultId)).data.reporterUid == request.auth.uid
+          );
+        allow create: if isVerified() &&
+          isValidId(faultId) &&
+          isValidId(eventId) &&
+          isValidFaultEvent(incoming()) &&
+          incoming().eventId == eventId &&
+          incoming().faultId == faultId &&
+          incoming().actorUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          existsAfter(/databases/$(database)/documents/faults/$(faultId)) &&
+          (
+            isAdmin() ||
+            (
+              getAfter(/databases/$(database)/documents/faults/$(faultId)).data.reporterUid == request.auth.uid &&
+              (
+                (incoming().action == 'created' && incoming().fromStatus == 'none' && incoming().toStatus == 'reported') ||
+                (
+                  incoming().action == 'note_added' &&
+                  incoming().fromStatus == getAfter(/databases/$(database)/documents/faults/$(faultId)).data.status &&
+                  incoming().toStatus == getAfter(/databases/$(database)/documents/faults/$(faultId)).data.status
+                )
+              )
+            )
+          );
+        allow update, delete: if false;
+      }
+    }
+  }
+}

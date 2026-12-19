@@ -1,0 +1,44 @@
+:root {
+  --civic-blue: #1d4ed8;
+  --civic-green: #047857;
+  --civic-bg: #f4f7fa;
+}
+
+body {
+  background-color: var(--civic-bg);
+  color: #0f172a;
+}
+
+.navbar-brand strong {
+  color: var(--civic-green);
+}
+
+.btn-civic-green {
+  background-color: var(--civic-green);
+  border-color: var(--civic-green);
+  color: #ffffff;
+}
+
+.btn-civic-green:hover {
+  background-color: #065f46;
+  border-color: #065f46;
+  color: #ffffff;
+}
+
+.btn-civic-blue {
+  background-color: var(--civic-blue);
+  border-color: var(--civic-blue);
+  color: #ffffff;
+}
+
+.btn-civic-blue:hover {
+  background-color: #1e40af;
+  border-color: #1e40af;
+  color: #ffffff;
+}
+
+.card-flat {
+  border: 1px solid #e2e8f0;
+  border-radius: 0.75rem;
+  background-color: #ffffff;
+}

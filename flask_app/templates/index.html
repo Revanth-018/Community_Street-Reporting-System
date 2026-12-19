@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card-flat p-4 mb-4">
+  <h1 class="h3 fw-semibold mb-2">Smart Street System</h1>
+  <p class="text-secondary mb-3">Report potholes, damaged roads, broken streetlights, drainage issues, garbage overflow, and water leakage with permanent SQLite storage.</p>
+  <a href="{{ url_for('auth_page', mode='citizen') }}" class="btn btn-civic-green me-2">Report a Fault</a>
+  <a href="{{ url_for('track') }}" class="btn btn-outline-primary">Track Complaint ID</a>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-6 col-lg-3"><div class="card-flat p-3"><div class="small text-secondary">Total Complaints</div><div class="h3 mb-0 mt-1">{{ totals.total or 0 }}</div></div></div>
+  <div class="col-6 col-lg-3"><div class="card-flat p-3"><div class="small text-secondary">Pending</div><div class="h3 mb-0 mt-1 text-warning">{{ totals.pending or 0 }}</div></div></div>
+  <div class="col-6 col-lg-3"><div class="card-flat p-3"><div class="small text-secondary">Under Progress</div><div class="h3 mb-0 mt-1 text-primary">{{ totals.in_progress or 0 }}</div></div></div>
+  <div class="col-6 col-lg-3"><div class="card-flat p-3"><div class="small text-secondary">Resolved</div><div class="h3 mb-0 mt-1 text-success">{{ totals.resolved or 0 }}</div></div></div>
+</div>
+
+<div class="row g-4 mb-4">
+  <div class="col-lg-6"><div class="card-flat p-4"><h2 class="h6 fw-semibold mb-3">Category-wise Fault Reports</h2><canvas id="catChart" height="200"></canvas></div></div>
+  <div class="col-lg-6"><div class="card-flat p-4"><h2 class="h6 fw-semibold mb-3">Area-wise Fault Reports</h2><canvas id="areaChart" height="200"></canvas></div></div>
+</div>
+
+<div class="card-flat p-4">
+  <h2 class="h6 fw-semibold mb-3">Recent Reports</h2>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead><tr><th>Complaint ID</th><th>Category</th><th>Location</th><th>Priority</th><th>Status</th><th>Reported</th></tr></thead>
+      <tbody>
+        {% for r in recent %}
+          <tr>
+            <td><a href="{{ url_for('track', complaint_id=r.complaint_id) }}" class="font-monospace">{{ r.complaint_id }}</a></td>
+            <td>{{ r.fault_category }}</td>
+            <td>{{ r.location }}</td>
+            <td>{{ r.priority }}</td>
+            <td>{{ r.status }}</td>
+            <td class="font-monospace small">{{ r.reported_date }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="6" class="text-center text-secondary py-4">No complaints recorded yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script>
+  const catData = {{ by_category | tojson }};
+  const areaData = {{ by_area | tojson }};
+  new Chart(document.getElementById('catChart'), {
+    type: 'bar',
+    data: { labels: catData.map(x => x.name), datasets: [{ label: 'Complaints', data: catData.map(x => x.count), backgroundColor: '#1d4ed8' }] },
+    options: { indexAxis: 'y', responsive: true, plugins: { legend: { display: false } } }
+  });
+  new Chart(document.getElementById('areaChart'), {
+    type: 'bar',
+    data: { labels: areaData.map(x => x.name), datasets: [{ label: 'Complaints', data: areaData.map(x => x.count), backgroundColor: '#047857' }] },
+    options: { responsive: true, plugins: { legend: { display: false } } }
+  });
+</script>
+{% endblock %}

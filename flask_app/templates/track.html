@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card-flat p-4 mb-4">
+  <h1 class="h4 mb-3">Track Complaint Status</h1>
+  <form method="get" class="d-flex gap-2">
+    <input class="form-control font-monospace" name="complaint_id" value="{{ complaint_id }}" placeholder="Enter Complaint ID (e.g., CMP-2026-0001)" required />
+    <button class="btn btn-civic-blue" type="submit">Track</button>
+  </form>
+</div>
+
+{% if complaint %}
+<div class="card-flat p-4">
+  <div class="d-flex justify-content-between align-items-start mb-3">
+    <div>
+      <div class="font-monospace text-primary small">{{ complaint.complaint_id }}</div>
+      <h2 class="h5 mb-1">{{ complaint.fault_category }} — {{ complaint.location }}</h2>
+      <div class="small text-secondary">Status: <strong>{{ complaint.status }}</strong> · Priority: {{ complaint.priority }} · Crew: {{ complaint.assigned_worker or 'Unassigned' }}</div>
+    </div>
+    <div class="font-monospace small text-secondary">{{ complaint.reported_date }}</div>
+  </div>
+  <p>{{ complaint.description }}</p>
+  {% if complaint.image_path or complaint.resolution_image_path %}
+    <div class="row g-3 mb-3">
+      {% if complaint.image_path %}
+        <div class="col-md-6">
+          <div class="small text-secondary mb-1">Reported photo (before)</div>
+          <img src="{{ complaint.image_path }}" alt="Fault photo" class="img-fluid rounded border" style="max-height:280px" />
+        </div>
+      {% endif %}
+      {% if complaint.resolution_image_path %}
+        <div class="col-md-6">
+          <div class="small text-success mb-1">Resolution proof (after)</div>
+          <img src="{{ complaint.resolution_image_path }}" alt="Resolution proof" class="img-fluid rounded border border-success-subtle" style="max-height:280px" />
+        </div>
+      {% endif %}
+    </div>
+  {% endif %}
+  <h3 class="h6 mt-4 mb-2">Status Update History</h3>
+  <ul class="list-group list-group-flush">
+    {% for h in history %}
+      <li class="list-group-item px-0">
+        <div class="d-flex justify-content-between small"><strong>{{ h.old_status }} → {{ h.new_status }}</strong><span class="font-monospace text-secondary">{{ h.updated_at }}</span></div>
+        <div class="small">{{ h.remarks }}</div>
+        <div class="small text-secondary">By {{ h.updated_by }}</div>
+      </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+{% endblock %}

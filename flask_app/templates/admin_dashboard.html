@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h4 mb-0">Administrator Dashboard</h1>
+  <a href="{{ url_for('admin_backup') }}" class="btn btn-civic-green btn-sm">Download SQLite Backup (.db)</a>
+</div>
+
+<form method="get" class="card-flat p-3 mb-3 row g-2">
+  <div class="col-md-4"><input class="form-control form-control-sm" name="search" value="{{ search }}" placeholder="Search by ID or citizen..." /></div>
+  <div class="col-md-3">
+    <select class="form-select form-select-sm" name="category">
+      <option value="">All Categories</option>
+      {% for cat in categories %}<option value="{{ cat }}" {{ 'selected' if cat == selected_category }}>{{ cat }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-md-3"><input class="form-control form-control-sm" name="location" value="{{ selected_location }}" placeholder="Filter location..." /></div>
+  <div class="col-md-2"><button class="btn btn-civic-blue btn-sm w-100" type="submit">Filter</button></div>
+</form>
+
+<div class="card-flat p-3">
+  <div class="table-responsive">
+    <table class="table align-middle mb-0">
+      <thead><tr><th>ID</th><th>Citizen</th><th>Fault</th><th>Update Status / Assign</th><th>Delete</th></tr></thead>
+      <tbody>
+        {% for c in complaints %}
+          <tr>
+            <td class="font-monospace small">{{ c.complaint_id }}</td>
+            <td><div class="fw-medium">{{ c.citizen_name }}</div><div class="small text-secondary">{{ c.mobile_number }} · {{ c.citizen_email }}</div></td>
+            <td><div>{{ c.fault_category }}</div><div class="small text-secondary">{{ c.location }}</div></td>
+            <td>
+              <form method="post" action="{{ url_for('admin_update', complaint_id=c.complaint_id) }}" enctype="multipart/form-data" class="d-flex flex-wrap gap-1 align-items-center">
+                <select class="form-select form-select-sm w-auto" name="status">
+                  {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if s == c.status }}>{{ s }}</option>{% endfor %}
+                </select>
+                <select class="form-select form-select-sm w-auto" name="priority">
+                  {% for p in priorities %}<option value="{{ p }}" {{ 'selected' if p == c.priority }}>{{ p }}</option>{% endfor %}
+                </select>
+                <input class="form-control form-control-sm w-auto" name="assigned_worker" value="{{ c.assigned_worker }}" placeholder="Worker/crew" />
+                <input class="form-control form-control-sm w-auto" name="remarks" placeholder="Remarks" />
+                <input class="form-control form-control-sm w-auto" type="file" name="resolution_image" accept="image/jpeg,image/png,image/webp" title="Resolution proof photo (required for Resolved)" />
+                <button class="btn btn-civic-blue btn-sm" type="submit">Save</button>
+              </form>
+            </td>
+            <td>
+              <form method="post" action="{{ url_for('admin_delete', complaint_id=c.complaint_id) }}">
+                <button class="btn btn-outline-danger btn-sm" type="submit">Delete</button>
+              </form>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="5" class="text-center text-secondary py-4">No complaints found.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
