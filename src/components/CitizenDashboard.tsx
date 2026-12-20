@@ -19,8 +19,54 @@ import {
 
 type CitizenTab = 'report' | 'my_reports' | 'resolved' | 'profile';
 
+const CITIZEN_DRAFT_KEY = 'ss_citizen_draft';
+const VALID_CITIZEN_TABS: CitizenTab[] = ['report', 'my_reports', 'resolved', 'profile'];
+
+interface CitizenDraftState {
+  subTab: CitizenTab;
+  category: FaultCategory;
+  priority: PriorityLevel;
+  location: string;
+  description: string;
+  latitude: string;
+  longitude: string;
+}
+
+function readCitizenDraft(): CitizenDraftState {
+  try {
+    const raw = sessionStorage.getItem(CITIZEN_DRAFT_KEY);
+    if (raw) {
+      const p = JSON.parse(raw) as Partial<CitizenDraftState>;
+      return {
+        subTab: p.subTab && VALID_CITIZEN_TABS.includes(p.subTab) ? p.subTab : 'report',
+        category: p.category && (FAULT_CATEGORIES as readonly string[]).includes(p.category)
+          ? p.category
+          : 'Potholes',
+        priority: p.priority && (PRIORITY_LEVELS as readonly string[]).includes(p.priority)
+          ? p.priority
+          : 'Medium',
+        location: typeof p.location === 'string' ? p.location : '',
+        description: typeof p.description === 'string' ? p.description : '',
+        latitude: typeof p.latitude === 'string' ? p.latitude : '',
+        longitude: typeof p.longitude === 'string' ? p.longitude : '',
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {
+    subTab: 'report',
+    category: 'Potholes',
+    priority: 'Medium',
+    location: '',
+    description: '',
+    latitude: '',
+    longitude: '',
+  };
+}
+
 interface CitizenDashboardProps {
-  token: string;
+  token: string | null;
   user: AuthUser;
   onUserUpdated: (user: AuthUser) => void;
   onTrackId: (id: string) => void;
@@ -34,21 +80,22 @@ export function CitizenDashboard({
   onTrackId,
   onDataChanged,
 }: CitizenDashboardProps) {
-  const [subTab, setSubTab] = useState<CitizenTab>('report');
+  const initialDraft = readCitizenDraft();
+  const [subTab, setSubTab] = useState<CitizenTab>(initialDraft.subTab);
   const [reports, setReports] = useState<FaultReport[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  // Report form
+  // Report form (draft restored across reloads)
   const [citizenName, setCitizenName] = useState(user.name);
   const [mobileNumber, setMobileNumber] = useState(user.mobile_number || '');
-  const [category, setCategory] = useState<FaultCategory>('Potholes');
-  const [priority, setPriority] = useState<PriorityLevel>('Medium');
-  const [location, setLocation] = useState('');
-  const [description, setDescription] = useState('');
-  const [latitude, setLatitude] = useState('');
-  const [longitude, setLongitude] = useState('');
+  const [category, setCategory] = useState<FaultCategory>(initialDraft.category);
+  const [priority, setPriority] = useState<PriorityLevel>(initialDraft.priority);
+  const [location, setLocation] = useState(initialDraft.location);
+  const [description, setDescription] = useState(initialDraft.description);
+  const [latitude, setLatitude] = useState(initialDraft.latitude);
+  const [longitude, setLongitude] = useState(initialDraft.longitude);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [geoBusy, setGeoBusy] = useState(false);
@@ -58,6 +105,23 @@ export function CitizenDashboard({
   const [profileName, setProfileName] = useState(user.name);
   const [profileMobile, setProfileMobile] = useState(user.mobile_number || '');
   const [savingProfile, setSavingProfile] = useState(false);
+
+  useEffect(() => {
+    try {
+      const payload: CitizenDraftState = {
+        subTab,
+        category,
+        priority,
+        location,
+        description,
+        latitude,
+        longitude,
+      };
+      sessionStorage.setItem(CITIZEN_DRAFT_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore storage errors
+    }
+  }, [subTab, category, priority, location, description, latitude, longitude]);
 
   const loadReports = useCallback(async () => {
     setLoading(true);
@@ -140,6 +204,22 @@ export function CitizenDashboard({
       setLongitude('');
       setImageFile(null);
       setImagePreview(null);
+      try {
+        sessionStorage.setItem(
+          CITIZEN_DRAFT_KEY,
+          JSON.stringify({
+            subTab,
+            category,
+            priority,
+            location: '',
+            description: '',
+            latitude: '',
+            longitude: '',
+          })
+        );
+      } catch {
+        // ignore storage errors
+      }
       await loadReports();
       onDataChanged();
     } catch (err) {
@@ -368,7 +448,7 @@ export function CitizenDashboard({
 
           <div>
             <label htmlFor="f-img" className="block text-xs font-medium text-slate-700 mb-1.5">
-              Upload fault image (JPEG, PNG, WebP — max 5 MB)
+              Upload fault image (JPEG, PNG, WebP — max 15 MB)
             </label>
             <label
               htmlFor="f-img"

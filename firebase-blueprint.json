@@ -431,6 +431,266 @@
         }
       },
       "required": ["eventId", "faultId", "action", "fromStatus", "toStatus", "note", "actorUid", "actorName", "createdAt"]
+    },
+    "SmartComplaint": {
+      "title": "SmartComplaint",
+      "description": "Permanent cloud copy of non-PII street fault report fields synced from Smart Street System.",
+      "type": "object",
+      "properties": {
+        "complaint_id": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 32,
+          "pattern": "^CMP-[0-9]{4}-[0-9]{1,8}$",
+          "description": "Primary key matching the document ID."
+        },
+        "fault_category": {
+          "type": "string",
+          "enum": ["Damaged Roads", "Potholes", "Broken Streetlights", "Drainage Problems", "Garbage Overflow", "Water Leakage", "Other Street Problems"],
+          "description": "Street fault category."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "Fault description."
+        },
+        "location": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Street or area location."
+        },
+        "latitude": {
+          "type": "number",
+          "description": "Optional latitude (-90 to 90) or null."
+        },
+        "longitude": {
+          "type": "number",
+          "description": "Optional longitude (-180 to 180) or null."
+        },
+        "image_path": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Relative server path for reported fault photo or empty string."
+        },
+        "resolution_image_path": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Relative server path for resolution proof photo or empty string."
+        },
+        "reported_date": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Timestamp string when complaint was reported."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Under Review", "Assigned", "In Progress", "Resolved", "Rejected"],
+          "description": "Current complaint lifecycle status."
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["Low", "Medium", "High", "Critical"],
+          "description": "Operational priority level."
+        },
+        "assigned_worker": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Assigned maintenance worker or crew."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["municipal"],
+          "description": "Query visibility scope for non-PII records."
+        },
+        "synced_by_uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the administrator who last synced this document."
+        },
+        "synced_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when synced."
+        }
+      },
+      "required": [
+        "complaint_id",
+        "fault_category",
+        "description",
+        "location",
+        "latitude",
+        "longitude",
+        "image_path",
+        "resolution_image_path",
+        "reported_date",
+        "status",
+        "priority",
+        "assigned_worker",
+        "visibility",
+        "synced_by_uid",
+        "synced_at"
+      ]
+    },
+    "SmartComplaintPrivate": {
+      "title": "SmartComplaintPrivate",
+      "description": "Admin-only PII sidecar storing reporter contact details isolated from public complaint records.",
+      "type": "object",
+      "properties": {
+        "complaint_id": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 32,
+          "pattern": "^CMP-[0-9]{4}-[0-9]{1,8}$",
+          "description": "Primary key matching the complaint ID."
+        },
+        "citizen_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Reporting citizen name."
+        },
+        "citizen_email": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Reporting citizen email address."
+        },
+        "mobile_number": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Reporting citizen mobile number."
+        },
+        "synced_by_uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the administrator who synced this record."
+        },
+        "synced_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when synced."
+        }
+      },
+      "required": ["complaint_id", "citizen_name", "citizen_email", "mobile_number", "synced_by_uid", "synced_at"]
+    },
+    "SmartComplaintHistory": {
+      "title": "SmartComplaintHistory",
+      "description": "Immutable status update history synced to Firestore.",
+      "type": "object",
+      "properties": {
+        "history_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Deterministic document key."
+        },
+        "complaint_id": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 32,
+          "pattern": "^CMP-[0-9]{4}-[0-9]{1,8}$",
+          "description": "Parent complaint ID."
+        },
+        "old_status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30,
+          "description": "Previous status."
+        },
+        "new_status": {
+          "type": "string",
+          "enum": ["Pending", "Under Review", "Assigned", "In Progress", "Resolved", "Rejected"],
+          "description": "Updated status."
+        },
+        "updated_by": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display label of actor."
+        },
+        "remarks": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Audit remarks."
+        },
+        "updated_at": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Timestamp string of status transition."
+        },
+        "synced_by_uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin UID performing the sync."
+        },
+        "synced_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when synced."
+        }
+      },
+      "required": ["history_key", "complaint_id", "old_status", "new_status", "updated_by", "remarks", "updated_at", "synced_by_uid", "synced_at"]
+    },
+    "SmartCitizen": {
+      "title": "SmartCitizen",
+      "description": "Admin-only registered citizen directory metadata backup (zero password hashes).",
+      "type": "object",
+      "properties": {
+        "citizen_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Deterministic hashed key derived from citizen email."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Citizen name."
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160,
+          "description": "Citizen email."
+        },
+        "mobile_number": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Citizen mobile number."
+        },
+        "created_at": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Original account registration timestamp."
+        },
+        "synced_by_uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin UID performing the sync."
+        },
+        "synced_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when synced."
+        }
+      },
+      "required": ["citizen_key", "name", "email", "mobile_number", "created_at", "synced_by_uid", "synced_at"]
     }
   },
   "firestore": {
@@ -457,6 +717,22 @@
     "/faults/{faultId}/events/{eventId}": {
       "schema": { "$ref": "#/entities/FaultEvent" },
       "description": "Immutable lifecycle audit log subcollection for each fault."
+    },
+    "/smart_complaints/{complaintId}": {
+      "schema": { "$ref": "#/entities/SmartComplaint" },
+      "description": "Permanent cloud copy of non-PII Smart Street System complaints."
+    },
+    "/smart_complaints/{complaintId}/history/{historyId}": {
+      "schema": { "$ref": "#/entities/SmartComplaintHistory" },
+      "description": "Immutable cloud status history audit log for each complaint."
+    },
+    "/smart_complaint_private/{complaintId}": {
+      "schema": { "$ref": "#/entities/SmartComplaintPrivate" },
+      "description": "Admin-only PII sidecar storing citizen contact details for complaints."
+    },
+    "/smart_citizens/{citizenKey}": {
+      "schema": { "$ref": "#/entities/SmartCitizen" },
+      "description": "Admin-only cloud backup of citizen directory metadata (no passwords)."
     }
   }
 }

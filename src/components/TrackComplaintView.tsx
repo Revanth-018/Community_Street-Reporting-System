@@ -79,23 +79,6 @@ export function TrackComplaintView({ initialComplaintId = '' }: TrackComplaintVi
             {loading ? 'Searching…' : 'Track complaint'}
           </button>
         </form>
-
-        <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
-          <span>Try sample IDs:</span>
-          {['CMP-2026-0001', 'CMP-2026-0002', 'CMP-2026-0003'].map((sample) => (
-            <button
-              key={sample}
-              type="button"
-              onClick={() => {
-                setQueryId(sample);
-                void performLookup(sample);
-              }}
-              className="font-mono text-blue-700 hover:underline cursor-pointer"
-            >
-              {sample}
-            </button>
-          ))}
-        </div>
       </section>
 
       {error && (

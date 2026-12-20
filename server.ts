@@ -11,12 +11,17 @@ import {
   createSession,
   db,
   deleteSession,
+  deleteUploadedFile,
   FAULT_CATEGORIES,
   generateComplaintId,
   getSession,
+  getStorageStats,
+  getUploadedFile,
   hashPassword,
   initDatabase,
+  MAX_IMAGE_UPLOAD_BYTES,
   PRIORITY_LEVELS,
+  storeUploadedFile,
   UPLOADS_DIR,
   verifyPassword,
 } from './src/server/db.ts';
@@ -27,7 +32,7 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const FLASK_DIR = path.resolve(process.cwd(), 'flask_app');
 
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '10mb' }));
 
 // Allowed image upload types & safe randomized filename confinement
 const ALLOWED_MIME_TO_EXT: Record<string, string> = {
@@ -48,7 +53,7 @@ const storage = multer.diskStorage({
 
 const upload = multer({
   storage,
-  limits: { fileSize: 5 * 1024 * 1024 },
+  limits: { fileSize: MAX_IMAGE_UPLOAD_BYTES },
   fileFilter: (_req, file, cb) => {
     if (!ALLOWED_MIME_TO_EXT[file.mimetype]) {
       cb(new Error('Only JPEG, PNG, and WebP images are permitted.'));
@@ -58,7 +63,7 @@ const upload = multer({
   },
 });
 
-// Safe static image serving strictly confined to uploads directory
+// Safe static image serving strictly confined to uploads directory, with SQLite fallback
 app.get('/uploads/:filename', (req: Request, res: Response) => {
   const safeName = path.basename(String(req.params.filename || ''));
   if (!/^[a-f0-9-]+\.(jpg|png|webp)$/.test(safeName)) {
@@ -66,12 +71,30 @@ app.get('/uploads/:filename', (req: Request, res: Response) => {
     return;
   }
   const resolved = path.resolve(UPLOADS_DIR, safeName);
-  if (!resolved.startsWith(UPLOADS_DIR + path.sep) || !fs.existsSync(resolved)) {
-    res.status(404).json({ error: 'Image not found.' });
+  if (!resolved.startsWith(UPLOADS_DIR + path.sep)) {
+    res.status(400).json({ error: 'Invalid file path.' });
     return;
   }
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.sendFile(resolved);
+  if (fs.existsSync(resolved)) {
+    res.sendFile(resolved);
+    return;
+  }
+  const stored = getUploadedFile(safeName);
+  if (!stored) {
+    res.status(404).json({ error: 'Image not found.' });
+    return;
+  }
+  try {
+    fs.writeFileSync(resolved, stored.data);
+  } catch {
+    // Still serve from SQLite even if disk restore fails
+  }
+  const allowedContentType = Object.prototype.hasOwnProperty.call(ALLOWED_MIME_TO_EXT, stored.mime_type)
+    ? stored.mime_type
+    : 'application/octet-stream';
+  res.setHeader('Content-Type', allowedContentType);
+  res.send(stored.data);
 });
 
 interface AuthRequest extends Request {
@@ -82,11 +105,57 @@ interface AuthRequest extends Request {
   };
 }
 
+const SESSION_COOKIE_NAME = 'ss_session';
+const SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
+
+function isHttpsRequest(req: Request): boolean {
+  const proto = req.headers['x-forwarded-proto'];
+  return req.secure || proto === 'https' || (Array.isArray(proto) && proto[0] === 'https');
+}
+
+function setSessionCookie(req: Request, res: Response, token: string): void {
+  const securePart = isHttpsRequest(req) ? '; Secure; SameSite=None' : '; SameSite=Lax';
+  res.setHeader(
+    'Set-Cookie',
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; Path=/; Max-Age=${SESSION_MAX_AGE_SECONDS}${securePart}`
+  );
+}
+
+function clearSessionCookie(req: Request, res: Response): void {
+  const securePart = isHttpsRequest(req) ? '; Secure; SameSite=None' : '; SameSite=Lax';
+  res.setHeader(
+    'Set-Cookie',
+    `${SESSION_COOKIE_NAME}=; HttpOnly; Path=/; Max-Age=0${securePart}`
+  );
+}
+
+function parseSessionCookie(req: Request): string | null {
+  const raw = req.headers.cookie;
+  if (!raw) return null;
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    if (key === SESSION_COOKIE_NAME) {
+      const value = part.slice(idx + 1).trim();
+      try {
+        const decoded = decodeURIComponent(value);
+        return decoded.length > 0 ? decoded : null;
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
 function extractBearerToken(req: Request): string | null {
   const header = req.headers.authorization;
-  if (!header || !header.startsWith('Bearer ')) return null;
-  const token = header.slice(7).trim();
-  return token.length > 0 ? token : null;
+  if (header && header.startsWith('Bearer ')) {
+    const token = header.slice(7).trim();
+    if (token.length > 0) return token;
+  }
+  return parseSessionCookie(req);
 }
 
 function requireAuth(req: AuthRequest, res: Response, next: NextFunction): void {
@@ -194,6 +263,7 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
 
     const userId = Number(result.lastInsertRowid);
     const token = createSession(userId, 'citizen');
+    setSessionCookie(req, res, token);
 
     res.status(201).json({
       token,
@@ -241,6 +311,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   }
 
   const token = createSession(user.user_id, 'citizen');
+  setSessionCookie(req, res, token);
   res.json({
     token,
     user: {
@@ -294,6 +365,7 @@ app.post('/api/auth/admin/setup', (req: Request, res: Response) => {
 
     const adminId = setupTx();
     const token = createSession(adminId, 'admin');
+    setSessionCookie(req, res, token);
     res.status(201).json({
       token,
       user: {
@@ -339,6 +411,7 @@ app.post('/api/auth/admin/login', (req: Request, res: Response) => {
         row = { admin_id: Number(resInsert.lastInsertRowid) };
       }
       const token = createSession(row.admin_id, 'admin');
+      setSessionCookie(req, res, token);
       res.json({
         token,
         user: {
@@ -366,6 +439,7 @@ app.post('/api/auth/admin/login', (req: Request, res: Response) => {
   }
 
   const token = createSession(admin.admin_id, 'admin');
+  setSessionCookie(req, res, token);
   res.json({
     token,
     user: {
@@ -380,6 +454,7 @@ app.post('/api/auth/admin/login', (req: Request, res: Response) => {
 app.post('/api/auth/logout', (req: Request, res: Response) => {
   const token = extractBearerToken(req);
   if (token) deleteSession(token);
+  clearSessionCookie(req, res);
   res.json({ ok: true });
 });
 
@@ -604,6 +679,11 @@ app.post(
 
     try {
       const insertTx = db.transaction(() => {
+        if (req.file) {
+          const uploadedBytes = fs.readFileSync(req.file.path);
+          storeUploadedFile(req.file.filename, req.file.mimetype, uploadedBytes);
+        }
+
         db.prepare(`
           INSERT INTO Fault_Reports (
             complaint_id, user_id, citizen_name, mobile_number, fault_category,
@@ -637,6 +717,7 @@ app.post(
       res.status(201).json({ complaint: created });
     } catch (err) {
       if (req.file) {
+        deleteUploadedFile(req.file.filename);
         const cleanPath = path.resolve(UPLOADS_DIR, req.file.filename);
         if (cleanPath.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(cleanPath)) {
           fs.unlinkSync(cleanPath);
@@ -651,11 +732,39 @@ app.post(
 // -----------------------------------------------------------------------------
 // Admin Management Routes
 // -----------------------------------------------------------------------------
+function parseIsoDateParam(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return '__INVALID__';
+  const [y, m, d] = trimmed.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() !== m - 1 ||
+    dt.getUTCDate() !== d
+  ) {
+    return '__INVALID__';
+  }
+  return trimmed;
+}
+
 app.get('/api/admin/complaints', requireAdmin, (req: AuthRequest, res: Response) => {
   const search = safeStr(req.query.search, 80);
   const category = safeStr(req.query.category, 40);
   const location = safeStr(req.query.location, 80);
   const status = safeStr(req.query.status, 30);
+  const dateFrom = parseIsoDateParam(req.query.date_from);
+  const dateTo = parseIsoDateParam(req.query.date_to);
+
+  if (dateFrom === '__INVALID__' || dateTo === '__INVALID__') {
+    res.status(400).json({ error: 'Enter valid calendar dates in YYYY-MM-DD format.' });
+    return;
+  }
+  if (dateFrom && dateTo && dateFrom > dateTo) {
+    res.status(400).json({ error: 'Start date ("From") cannot be later than end date ("To").' });
+    return;
+  }
 
   const clauses: string[] = [];
   const params: unknown[] = [];
@@ -676,6 +785,14 @@ app.get('/api/admin/complaints', requireAdmin, (req: AuthRequest, res: Response)
   if (status && (COMPLAINT_STATUSES as readonly string[]).includes(status)) {
     clauses.push('f.status = ?');
     params.push(status);
+  }
+  if (dateFrom) {
+    clauses.push('f.reported_date >= ?');
+    params.push(`${dateFrom} 00:00:00`);
+  }
+  if (dateTo) {
+    clauses.push('f.reported_date <= ?');
+    params.push(`${dateTo} 23:59:59`);
   }
 
   const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
@@ -774,6 +891,11 @@ app.patch(
       : remarks;
 
     const updateTx = db.transaction(() => {
+      if (req.file) {
+        const proofBytes = fs.readFileSync(req.file.path);
+        storeUploadedFile(req.file.filename, req.file.mimetype, proofBytes);
+      }
+
       db.prepare(`
         UPDATE Fault_Reports
         SET status = ?, priority = ?, assigned_worker = ?, resolution_image_path = ?
@@ -791,6 +913,7 @@ app.patch(
     // Remove previous resolution photo if replaced
     if (req.file && existing.resolution_image_path && existing.resolution_image_path.startsWith('/uploads/')) {
       const oldName = path.basename(existing.resolution_image_path);
+      deleteUploadedFile(oldName);
       const oldResolved = path.resolve(UPLOADS_DIR, oldName);
       if (oldResolved.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(oldResolved)) {
         fs.unlinkSync(oldResolved);
@@ -822,6 +945,7 @@ app.delete('/api/admin/complaints/:complaintId', requireAdmin, (req: AuthRequest
   for (const imgPath of [existing.image_path, existing.resolution_image_path]) {
     if (imgPath && imgPath.startsWith('/uploads/')) {
       const fileName = path.basename(imgPath);
+      deleteUploadedFile(fileName);
       const resolved = path.resolve(UPLOADS_DIR, fileName);
       if (resolved.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(resolved)) {
         fs.unlinkSync(resolved);
@@ -870,6 +994,211 @@ app.get('/api/admin/backup/db', requireAdmin, async (_req: AuthRequest, res: Res
   }
 });
 
+app.get('/api/admin/storage-stats', requireAdmin, (_req: AuthRequest, res: Response) => {
+  res.json(getStorageStats());
+});
+
+app.get('/api/admin/sync/export', requireAdmin, (_req: AuthRequest, res: Response) => {
+  const citizens = db
+    .prepare(`
+      SELECT user_id, name, email, mobile_number, created_at
+      FROM Users
+      WHERE password_hash != '!LOCKED!'
+      ORDER BY user_id ASC
+    `)
+    .all() as { user_id: number; name: string; email: string; mobile_number: string; created_at: string }[];
+
+  const complaints = db
+    .prepare(`
+      SELECT f.complaint_id, f.user_id, f.citizen_name, f.mobile_number, u.email as citizen_email,
+             f.fault_category, f.description, f.location, f.latitude, f.longitude,
+             f.image_path, f.resolution_image_path, f.reported_date, f.status, f.priority, f.assigned_worker
+      FROM Fault_Reports f
+      JOIN Users u ON u.user_id = f.user_id
+      ORDER BY f.reported_date DESC
+    `)
+    .all();
+
+  const history = db
+    .prepare(`
+      SELECT history_id, complaint_id, old_status, new_status, updated_by, remarks, updated_at
+      FROM Status_History
+      ORDER BY complaint_id ASC, history_id ASC
+    `)
+    .all();
+
+  res.json({
+    exportedAt: new Date().toISOString(),
+    citizens,
+    complaints,
+    history,
+  });
+});
+
+app.post('/api/admin/sync/import', requireAdmin, (req: AuthRequest, res: Response) => {
+  const body = req.body as {
+    complaints?: Record<string, unknown>[];
+    history?: Record<string, unknown>[];
+    citizens?: Record<string, unknown>[];
+  };
+  const complaintsIn = Array.isArray(body?.complaints) ? body.complaints : [];
+  const historyIn = Array.isArray(body?.history) ? body.history : [];
+  const citizensIn = Array.isArray(body?.citizens) ? body.citizens : [];
+
+  let importedComplaints = 0;
+  let importedHistory = 0;
+  let importedCitizens = 0;
+
+  try {
+    const tx = db.transaction(() => {
+      // Ensure archive owner exists for restored records whose original local user may not exist
+      let archiveUser = db
+        .prepare('SELECT user_id FROM Users WHERE email = ?')
+        .get('public-records@smartstreet.local') as { user_id: number } | undefined;
+      if (!archiveUser) {
+        const resUser = db
+          .prepare('INSERT INTO Users (name, email, password_hash, mobile_number, role) VALUES (?, ?, ?, ?, ?)')
+          .run('Municipal Archive', 'public-records@smartstreet.local', '!LOCKED!', '0000000000', 'citizen');
+        archiveUser = { user_id: Number(resUser.lastInsertRowid) };
+      }
+
+      const emailToUserId = new Map<string, number>();
+      const existingUsers = db
+        .prepare('SELECT user_id, email FROM Users')
+        .all() as { user_id: number; email: string }[];
+      for (const u of existingUsers) {
+        emailToUserId.set(u.email.toLowerCase(), u.user_id);
+      }
+
+      for (const c of citizensIn.slice(0, 5000)) {
+        const email = safeStr(c.email, 160).toLowerCase();
+        const name = safeStr(c.name, 80);
+        const mobile = safeStr(c.mobile_number, 24);
+        const createdAt = safeStr(c.created_at, 40) || new Date().toISOString().replace('T', ' ').slice(0, 19);
+        if (!email || !name || email === 'public-records@smartstreet.local') continue;
+        if (!emailToUserId.has(email)) {
+          const inserted = db
+            .prepare('INSERT INTO Users (name, email, password_hash, mobile_number, role, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+            .run(name, email, '!LOCKED!', mobile || '0000000000', 'citizen', createdAt);
+          emailToUserId.set(email, Number(inserted.lastInsertRowid));
+          importedCitizens += 1;
+        }
+      }
+
+      const upsertReport = db.prepare(`
+        INSERT INTO Fault_Reports (
+          complaint_id, user_id, citizen_name, mobile_number, fault_category,
+          description, location, latitude, longitude, image_path, resolution_image_path,
+          reported_date, status, priority, assigned_worker
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(complaint_id) DO UPDATE SET
+          citizen_name = excluded.citizen_name,
+          mobile_number = excluded.mobile_number,
+          fault_category = excluded.fault_category,
+          description = excluded.description,
+          location = excluded.location,
+          latitude = excluded.latitude,
+          longitude = excluded.longitude,
+          image_path = COALESCE(Fault_Reports.image_path, excluded.image_path),
+          resolution_image_path = COALESCE(Fault_Reports.resolution_image_path, excluded.resolution_image_path),
+          status = excluded.status,
+          priority = excluded.priority,
+          assigned_worker = excluded.assigned_worker
+      `);
+
+      for (const r of complaintsIn.slice(0, 5000)) {
+        const complaintId = safeStr(r.complaint_id, 32).toUpperCase();
+        if (!/^CMP-\d{4}-\d{1,8}$/.test(complaintId)) continue;
+        const category = safeStr(r.fault_category, 40);
+        const status = safeStr(r.status, 30);
+        const priority = safeStr(r.priority, 20);
+        if (!(FAULT_CATEGORIES as readonly string[]).includes(category)) continue;
+        if (!(COMPLAINT_STATUSES as readonly string[]).includes(status)) continue;
+        if (!(PRIORITY_LEVELS as readonly string[]).includes(priority)) continue;
+
+        const citizenEmail = safeStr(r.citizen_email, 160).toLowerCase();
+        const userId = emailToUserId.get(citizenEmail) ?? archiveUser.user_id;
+        const citizenName = safeStr(r.citizen_name, 80) || 'Citizen';
+        const mobileNumber = safeStr(r.mobile_number, 24) || 'Not shared';
+        const description = safeStr(r.description, 2000);
+        const location = safeStr(r.location, 200);
+        if (!description || !location) continue;
+
+        const lat = typeof r.latitude === 'number' && Number.isFinite(r.latitude)
+          ? Math.max(-90, Math.min(90, r.latitude))
+          : null;
+        const lng = typeof r.longitude === 'number' && Number.isFinite(r.longitude)
+          ? Math.max(-180, Math.min(180, r.longitude))
+          : null;
+        const imagePath = typeof r.image_path === 'string' && r.image_path.startsWith('/uploads/')
+          ? r.image_path.slice(0, 160)
+          : null;
+        const resolutionPath = typeof r.resolution_image_path === 'string' && r.resolution_image_path.startsWith('/uploads/')
+          ? r.resolution_image_path.slice(0, 160)
+          : null;
+        const reportedDate = safeStr(r.reported_date, 40) || new Date().toISOString().replace('T', ' ').slice(0, 19);
+        const worker = safeStr(r.assigned_worker, 80);
+
+        upsertReport.run(
+          complaintId,
+          userId,
+          citizenName,
+          mobileNumber,
+          category,
+          description,
+          location,
+          lat,
+          lng,
+          imagePath,
+          resolutionPath,
+          reportedDate,
+          status,
+          priority,
+          worker
+        );
+        importedComplaints += 1;
+      }
+
+      const checkHistory = db.prepare(`
+        SELECT 1 FROM Status_History
+        WHERE complaint_id = ? AND old_status = ? AND new_status = ? AND updated_at = ?
+        LIMIT 1
+      `);
+      const insertHistory = db.prepare(`
+        INSERT INTO Status_History (complaint_id, old_status, new_status, updated_by, remarks, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `);
+      const hasComplaint = db.prepare('SELECT 1 FROM Fault_Reports WHERE complaint_id = ?');
+
+      for (const h of historyIn.slice(0, 20000)) {
+        const complaintId = safeStr(h.complaint_id, 32).toUpperCase();
+        if (!hasComplaint.get(complaintId)) continue;
+        const oldStatus = safeStr(h.old_status, 30) || 'None';
+        const newStatus = safeStr(h.new_status, 30);
+        const updatedBy = safeStr(h.updated_by, 80) || 'System';
+        const remarks = safeStr(h.remarks, 500) || 'Synced from cloud backup.';
+        const updatedAt = safeStr(h.updated_at, 40) || new Date().toISOString().replace('T', ' ').slice(0, 19);
+        if (!(COMPLAINT_STATUSES as readonly string[]).includes(newStatus)) continue;
+        if (!checkHistory.get(complaintId, oldStatus, newStatus, updatedAt)) {
+          insertHistory.run(complaintId, oldStatus, newStatus, updatedBy, remarks, updatedAt);
+          importedHistory += 1;
+        }
+      }
+    });
+
+    tx();
+    res.json({
+      ok: true,
+      importedComplaints,
+      importedHistory,
+      importedCitizens,
+    });
+  } catch (err) {
+    console.error('Sync import error:', err);
+    res.status(500).json({ error: 'Unable to restore cloud records into SQLite.' });
+  }
+});
+
 // -----------------------------------------------------------------------------
 // Python Flask Project Source Code Explorer Endpoint
 // -----------------------------------------------------------------------------
@@ -913,8 +1242,57 @@ app.get('/api/flask-project/file', (req: Request, res: Response) => {
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
+    app.get('/@vite/client', (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(`
+const sheetsMap = new Map();
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  } else {
+    style.textContent = content;
+  }
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    style.remove();
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    invalidate() {},
+    decline() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export function injectQuery(url) {
+  return url;
+}
+export class ErrorOverlay extends HTMLElement {}
+`);
+    });
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -926,9 +1304,22 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Smart Street Fault Reporting System running on http://localhost:${PORT}`);
   });
+
+  const shutdown = () => {
+    server.close(() => {
+      try {
+        db.close();
+      } catch {
+        // ignore if already closed
+      }
+      process.exit(0);
+    });
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }
 
 void startServer();

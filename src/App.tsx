@@ -7,23 +7,53 @@ import { CitizenDashboard } from './components/CitizenDashboard.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { FlaskSourceView } from './components/FlaskSourceView.tsx';
 import { TrackComplaintView } from './components/TrackComplaintView.tsx';
-import { fetchSummary, logoutSession } from './lib/api.ts';
+import { fetchCurrentUser, fetchSummary, logoutSession } from './lib/api.ts';
 import type { AuthUser, SummaryResponse } from './types.ts';
 
 type ActivePage = 'analytics' | 'track' | 'dashboard' | 'auth' | 'flask';
 
+const UI_STATE_KEY = 'ss_ui_state';
+const CITIZEN_DRAFT_KEY = 'ss_citizen_draft';
+const ADMIN_FILTERS_KEY = 'ss_admin_filters';
+const VALID_PAGES: ActivePage[] = ['analytics', 'track', 'dashboard', 'auth', 'flask'];
+const VALID_AUTH_MODES: AuthMode[] = ['citizen_login', 'citizen_register', 'admin_login'];
+
+function readSavedUiState(): { page: ActivePage; authMode: AuthMode; trackId: string } {
+  try {
+    const raw = sessionStorage.getItem(UI_STATE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<{
+        page: ActivePage;
+        authMode: AuthMode;
+        trackId: string;
+      }>;
+      const page = parsed.page && VALID_PAGES.includes(parsed.page) ? parsed.page : 'analytics';
+      const authMode = parsed.authMode && VALID_AUTH_MODES.includes(parsed.authMode)
+        ? parsed.authMode
+        : 'citizen_login';
+      const trackId = typeof parsed.trackId === 'string' ? parsed.trackId : '';
+      return { page, authMode, trackId };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { page: 'analytics', authMode: 'citizen_login', trackId: '' };
+}
+
 function SmartStreetApp() {
-  const [page, setPage] = useState<ActivePage>('analytics');
-  const [authMode, setAuthMode] = useState<AuthMode>('citizen_login');
+  const initialUi = readSavedUiState();
+  const [page, setPage] = useState<ActivePage>(initialUi.page);
+  const [authMode, setAuthMode] = useState<AuthMode>(initialUi.authMode);
   const [mobileMenu, setMobileMenu] = useState(false);
 
-  // Session held strictly in JS/React memory (never localStorage/sessionStorage)
+  // Session persisted securely via server-side HttpOnly cookie (never stored in JS storage)
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [restoringAuth, setRestoringAuth] = useState(true);
 
   const [summary, setSummary] = useState<SummaryResponse | null>(null);
   const [loadingSummary, setLoadingSummary] = useState(true);
-  const [trackId, setTrackId] = useState('');
+  const [trackId, setTrackId] = useState(initialUi.trackId);
 
   const loadSummary = useCallback(async () => {
     setLoadingSummary(true);
@@ -41,6 +71,36 @@ function SmartStreetApp() {
     void loadSummary();
   }, [loadSummary]);
 
+  useEffect(() => {
+    let active = true;
+    fetchCurrentUser()
+      .then((res) => {
+        if (!active) return;
+        setUser(res.user);
+        setPage((prev) => (prev === 'auth' ? 'dashboard' : prev));
+      })
+      .catch(() => {
+        if (!active) return;
+        setUser(null);
+        setToken(null);
+        setPage((prev) => (prev === 'dashboard' ? 'analytics' : prev));
+      })
+      .finally(() => {
+        if (active) setRestoringAuth(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(UI_STATE_KEY, JSON.stringify({ page, authMode, trackId }));
+    } catch {
+      // ignore storage errors
+    }
+  }, [page, authMode, trackId]);
+
   const handleAuthenticated = (nextToken: string, nextUser: AuthUser) => {
     setToken(nextToken);
     setUser(nextUser);
@@ -49,15 +109,21 @@ function SmartStreetApp() {
   };
 
   const handleLogout = async () => {
-    if (token) {
-      try {
-        await logoutSession(token);
-      } catch {
-        // clear local session regardless
-      }
+    try {
+      await logoutSession(token);
+    } catch {
+      // clear local session regardless
+    }
+    try {
+      sessionStorage.removeItem(UI_STATE_KEY);
+      sessionStorage.removeItem(CITIZEN_DRAFT_KEY);
+      sessionStorage.removeItem(ADMIN_FILTERS_KEY);
+    } catch {
+      // ignore storage errors
     }
     setToken(null);
     setUser(null);
+    setTrackId('');
     setPage('analytics');
     setMobileMenu(false);
   };
@@ -250,7 +316,13 @@ function SmartStreetApp() {
           <AuthPanel initialMode={authMode} onAuthenticated={handleAuthenticated} />
         )}
 
-        {page === 'dashboard' && user && token && user.role === 'citizen' && (
+        {page === 'dashboard' && restoringAuth && (
+          <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-500">
+            Restoring your session…
+          </div>
+        )}
+
+        {page === 'dashboard' && !restoringAuth && user && user.role === 'citizen' && (
           <CitizenDashboard
             token={token}
             user={user}
@@ -260,7 +332,7 @@ function SmartStreetApp() {
           />
         )}
 
-        {page === 'dashboard' && user && token && user.role === 'admin' && (
+        {page === 'dashboard' && !restoringAuth && user && user.role === 'admin' && (
           <AdminDashboard token={token} onDataChanged={() => void loadSummary()} />
         )}
 

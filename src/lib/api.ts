@@ -3,7 +3,9 @@ import type {
   CitizenSummary,
   FaultReport,
   StatusHistoryEntry,
+  StorageStats,
   SummaryResponse,
+  SyncPayload,
 } from '../types.ts';
 
 async function apiFetch<T>(
@@ -18,7 +20,7 @@ async function apiFetch<T>(
   if (!(options.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  const response = await fetch(url, { ...options, headers });
+  const response = await fetch(url, { ...options, headers, credentials: 'same-origin' });
   if (!response.ok) {
     let message = `Request failed (${response.status})`;
     try {
@@ -78,12 +80,16 @@ export function loginAdmin(payload: {
   });
 }
 
-export function logoutSession(token: string): Promise<{ ok: boolean }> {
+export function fetchCurrentUser(): Promise<{ user: AuthUser }> {
+  return apiFetch('/api/auth/me');
+}
+
+export function logoutSession(token?: string | null): Promise<{ ok: boolean }> {
   return apiFetch('/api/auth/logout', { method: 'POST' }, token);
 }
 
 export function updateCitizenProfile(
-  token: string,
+  token: string | null | undefined,
   payload: { name: string; mobile_number: string }
 ): Promise<{ user: AuthUser }> {
   return apiFetch('/api/profile', { method: 'PUT', body: JSON.stringify(payload) }, token);
@@ -100,7 +106,7 @@ export function trackComplaintById(
 }
 
 export function fetchMyComplaints(
-  token: string,
+  token: string | null | undefined,
   status?: string
 ): Promise<{ complaints: FaultReport[] }> {
   const qs = status ? `?status=${encodeURIComponent(status)}` : '';
@@ -108,27 +114,36 @@ export function fetchMyComplaints(
 }
 
 export function submitFaultReport(
-  token: string,
+  token: string | null | undefined,
   formData: FormData
 ): Promise<{ complaint: FaultReport }> {
   return apiFetch('/api/complaints', { method: 'POST', body: formData }, token);
 }
 
 export function fetchAdminComplaints(
-  token: string,
-  filters: { search?: string; category?: string; location?: string; status?: string }
+  token: string | null | undefined,
+  filters: {
+    search?: string;
+    category?: string;
+    location?: string;
+    status?: string;
+    dateFrom?: string;
+    dateTo?: string;
+  }
 ): Promise<{ complaints: FaultReport[] }> {
   const params = new URLSearchParams();
   if (filters.search) params.set('search', filters.search);
   if (filters.category && filters.category !== 'all') params.set('category', filters.category);
   if (filters.location) params.set('location', filters.location);
   if (filters.status && filters.status !== 'all') params.set('status', filters.status);
+  if (filters.dateFrom) params.set('date_from', filters.dateFrom);
+  if (filters.dateTo) params.set('date_to', filters.dateTo);
   const qs = params.toString() ? `?${params.toString()}` : '';
   return apiFetch(`/api/admin/complaints${qs}`, {}, token);
 }
 
 export function updateAdminComplaint(
-  token: string,
+  token: string | null | undefined,
   complaintId: string,
   payload: FormData
 ): Promise<{ complaint: FaultReport; history: StatusHistoryEntry[] }> {
@@ -140,7 +155,7 @@ export function updateAdminComplaint(
 }
 
 export function deleteAdminComplaint(
-  token: string,
+  token: string | null | undefined,
   complaintId: string
 ): Promise<{ ok: boolean; deletedId: string }> {
   return apiFetch(
@@ -150,16 +165,19 @@ export function deleteAdminComplaint(
   );
 }
 
-export function fetchAdminCitizens(token: string): Promise<{ citizens: CitizenSummary[] }> {
+export function fetchAdminCitizens(token: string | null | undefined): Promise<{ citizens: CitizenSummary[] }> {
   return apiFetch('/api/admin/citizens', {}, token);
 }
 
 export async function downloadAdminBackup(
-  token: string,
+  token: string | null | undefined,
   kind: 'sql' | 'db'
 ): Promise<void> {
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
   const response = await fetch(`/api/admin/backup/${kind}`, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers,
+    credentials: 'same-origin',
   });
   if (!response.ok) {
     throw new Error('Failed to generate database backup.');
@@ -181,4 +199,28 @@ export function fetchFlaskFiles(): Promise<{ files: { path: string; size: number
 
 export function fetchFlaskFileContent(filePath: string): Promise<{ path: string; content: string }> {
   return apiFetch(`/api/flask-project/file?path=${encodeURIComponent(filePath)}`);
+}
+
+export function fetchAdminStorageStats(token?: string | null): Promise<StorageStats> {
+  return apiFetch('/api/admin/storage-stats', {}, token);
+}
+
+export function exportAdminSyncPayload(token?: string | null): Promise<SyncPayload> {
+  return apiFetch('/api/admin/sync/export', {}, token);
+}
+
+export function importAdminSyncPayload(
+  token: string | null | undefined,
+  payload: SyncPayload
+): Promise<{
+  ok: boolean;
+  importedComplaints: number;
+  importedHistory: number;
+  importedCitizens: number;
+}> {
+  return apiFetch(
+    '/api/admin/sync/import',
+    { method: 'POST', body: JSON.stringify(payload) },
+    token
+  );
 }

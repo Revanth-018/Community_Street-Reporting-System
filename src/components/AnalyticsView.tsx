@@ -75,10 +75,10 @@ export function AnalyticsView({
             </button>
             <button
               type="button"
-              onClick={() => onTrackId('CMP-2026-0001')}
+              onClick={() => onTrackId('')}
               className="px-5 py-2.5 text-sm font-medium text-blue-800 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors cursor-pointer"
             >
-              Track sample ID
+              Track a complaint
             </button>
           </div>
         </div>

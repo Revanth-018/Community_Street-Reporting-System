@@ -92,6 +92,59 @@ export interface SummaryResponse {
   }[];
 }
 
+export interface StorageStats {
+  dbBytes: number;
+  maxUploadMb: number;
+  maxJsonMb: number;
+  counts: {
+    users: number;
+    admins: number;
+    complaints: number;
+    history: number;
+    files: number;
+  };
+  filesBytes: number;
+  journalMode: string;
+}
+
+export interface SyncPayload {
+  exportedAt: string;
+  citizens: {
+    user_id?: number;
+    name: string;
+    email: string;
+    mobile_number: string;
+    created_at: string;
+  }[];
+  complaints: {
+    complaint_id: string;
+    user_id?: number;
+    citizen_name: string;
+    citizen_email: string;
+    mobile_number: string;
+    fault_category: FaultCategory;
+    description: string;
+    location: string;
+    latitude: number | null;
+    longitude: number | null;
+    image_path: string | null;
+    resolution_image_path: string | null;
+    reported_date: string;
+    status: ComplaintStatus;
+    priority: PriorityLevel;
+    assigned_worker: string;
+  }[];
+  history: {
+    history_id?: number;
+    complaint_id: string;
+    old_status: string;
+    new_status: string;
+    updated_by: string;
+    remarks: string;
+    updated_at: string;
+  }[];
+}
+
 export function getStatusColorClass(status: string): string {
   switch (status) {
     case 'Pending':

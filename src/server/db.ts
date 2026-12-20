@@ -10,8 +10,14 @@ export const DB_PATH = path.resolve(DATA_DIR, 'smart_street_faults.db');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
+export const MAX_IMAGE_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MB per photo
+
 export const db = new Database(DB_PATH);
-db.pragma('journal_mode = WAL');
+db.pragma('wal_checkpoint(TRUNCATE)');
+db.pragma('journal_mode = DELETE');
+db.pragma('synchronous = FULL');
+db.pragma('cache_size = -32000'); // 32 MB page cache
+db.pragma('temp_store = MEMORY');
 db.pragma('foreign_keys = ON');
 
 export const FAULT_CATEGORIES = [
@@ -115,9 +121,17 @@ export function initDatabase(): void {
       expires_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS Uploaded_Files (
+      filename TEXT PRIMARY KEY,
+      mime_type TEXT NOT NULL,
+      data BLOB NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_faults_user_id ON Fault_Reports(user_id);
     CREATE INDEX IF NOT EXISTS idx_faults_status ON Fault_Reports(status);
     CREATE INDEX IF NOT EXISTS idx_faults_category ON Fault_Reports(fault_category);
+    CREATE INDEX IF NOT EXISTS idx_faults_reported_date ON Fault_Reports(reported_date DESC);
     CREATE INDEX IF NOT EXISTS idx_history_complaint_id ON Status_History(complaint_id);
   `);
 
@@ -126,8 +140,68 @@ export function initDatabase(): void {
   if (!cols.some((c) => c.name === 'resolution_image_path')) {
     db.exec('ALTER TABLE Fault_Reports ADD COLUMN resolution_image_path TEXT;');
   }
+}
 
-  seedSampleDataIfEmpty();
+export function getStorageStats(): {
+  dbBytes: number;
+  maxUploadMb: number;
+  maxJsonMb: number;
+  counts: {
+    users: number;
+    admins: number;
+    complaints: number;
+    history: number;
+    files: number;
+  };
+  filesBytes: number;
+  journalMode: string;
+} {
+  let dbBytes = 0;
+  try {
+    dbBytes = fs.statSync(DB_PATH).size;
+  } catch {
+    dbBytes = 0;
+  }
+  const users = (db.prepare("SELECT COUNT(*) as c FROM Users WHERE password_hash != '!LOCKED!'").get() as { c: number }).c;
+  const admins = (db.prepare('SELECT COUNT(*) as c FROM Admin').get() as { c: number }).c;
+  const complaints = (db.prepare('SELECT COUNT(*) as c FROM Fault_Reports').get() as { c: number }).c;
+  const history = (db.prepare('SELECT COUNT(*) as c FROM Status_History').get() as { c: number }).c;
+  const fileStats = db
+    .prepare('SELECT COUNT(*) as c, COALESCE(SUM(length(data)), 0) as total FROM Uploaded_Files')
+    .get() as { c: number; total: number };
+  const jm = db.pragma('journal_mode', { simple: true });
+  return {
+    dbBytes,
+    maxUploadMb: Math.round(MAX_IMAGE_UPLOAD_BYTES / (1024 * 1024)),
+    maxJsonMb: 10,
+    counts: {
+      users,
+      admins,
+      complaints,
+      history,
+      files: fileStats.c,
+    },
+    filesBytes: fileStats.total,
+    journalMode: String(jm),
+  };
+}
+
+export function storeUploadedFile(filename: string, mimeType: string, data: Buffer): void {
+  db.prepare(`
+    INSERT INTO Uploaded_Files (filename, mime_type, data)
+    VALUES (?, ?, ?)
+    ON CONFLICT(filename) DO UPDATE SET mime_type = excluded.mime_type, data = excluded.data
+  `).run(filename, mimeType, data);
+}
+
+export function getUploadedFile(filename: string): { mime_type: string; data: Buffer } | undefined {
+  return db
+    .prepare('SELECT mime_type, data FROM Uploaded_Files WHERE filename = ?')
+    .get(filename) as { mime_type: string; data: Buffer } | undefined;
+}
+
+export function deleteUploadedFile(filename: string): void {
+  db.prepare('DELETE FROM Uploaded_Files WHERE filename = ?').run(filename);
 }
 
 export function hashPassword(password: string): string {

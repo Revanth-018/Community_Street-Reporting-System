@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, Download, Search, Trash2, Upload, X } from 'lucide-react';
+import { AlertCircle, Calendar, CheckCircle2, Download, Search, Trash2, Upload, X } from 'lucide-react';
 import { type ChangeEvent, type FormEvent, useCallback, useEffect, useState } from 'react';
 import {
   deleteAdminComplaint,
@@ -7,6 +7,7 @@ import {
   fetchAdminComplaints,
   updateAdminComplaint,
 } from '../lib/api.ts';
+import { CloudStoragePanel } from './CloudStoragePanel.tsx';
 import {
   type CitizenSummary,
   COMPLAINT_STATUSES,
@@ -22,22 +23,107 @@ import {
 } from '../types.ts';
 
 interface AdminDashboardProps {
-  token: string;
+  token: string | null;
   onDataChanged: () => void;
 }
 
+type DatePreset = 'all' | 'today' | '7d' | '30d' | 'month' | 'custom';
+type AdminSubView = 'complaints' | 'citizens' | 'storage';
+
+const ADMIN_FILTERS_KEY = 'ss_admin_filters';
+const VALID_SUB_VIEWS: AdminSubView[] = ['complaints', 'citizens', 'storage'];
+const VALID_PRESETS: DatePreset[] = ['all', 'today', '7d', '30d', 'month', 'custom'];
+
+interface SavedAdminFilters {
+  subView: AdminSubView;
+  search: string;
+  categoryFilter: string;
+  locationFilter: string;
+  statusFilter: string;
+  datePreset: DatePreset;
+  dateFrom: string;
+  dateTo: string;
+}
+
+function readSavedAdminFilters(): SavedAdminFilters {
+  try {
+    const raw = sessionStorage.getItem(ADMIN_FILTERS_KEY);
+    if (raw) {
+      const p = JSON.parse(raw) as Partial<SavedAdminFilters>;
+      return {
+        subView: p.subView && VALID_SUB_VIEWS.includes(p.subView) ? p.subView : 'complaints',
+        search: typeof p.search === 'string' ? p.search : '',
+        categoryFilter:
+          p.categoryFilter === 'all' ||
+          (p.categoryFilter && (FAULT_CATEGORIES as readonly string[]).includes(p.categoryFilter))
+            ? p.categoryFilter
+            : 'all',
+        locationFilter: typeof p.locationFilter === 'string' ? p.locationFilter : '',
+        statusFilter:
+          p.statusFilter === 'all' ||
+          (p.statusFilter && (COMPLAINT_STATUSES as readonly string[]).includes(p.statusFilter))
+            ? p.statusFilter
+            : 'all',
+        datePreset: p.datePreset && VALID_PRESETS.includes(p.datePreset) ? p.datePreset : 'all',
+        dateFrom: typeof p.dateFrom === 'string' ? p.dateFrom : '',
+        dateTo: typeof p.dateTo === 'string' ? p.dateTo : '',
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {
+    subView: 'complaints',
+    search: '',
+    categoryFilter: 'all',
+    locationFilter: '',
+    statusFilter: 'all',
+    datePreset: 'all',
+    dateFrom: '',
+    dateTo: '',
+  };
+}
+
+function toLocalDateStr(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function getPresetBounds(preset: Exclude<DatePreset, 'custom'>): { from: string; to: string } {
+  if (preset === 'all') return { from: '', to: '' };
+  const now = new Date();
+  const today = toLocalDateStr(now);
+  if (preset === 'today') return { from: today, to: today };
+  if (preset === '7d') {
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
+    return { from: toLocalDateStr(start), to: today };
+  }
+  if (preset === '30d') {
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29);
+    return { from: toLocalDateStr(start), to: today };
+  }
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  return { from: toLocalDateStr(monthStart), to: today };
+}
+
 export function AdminDashboard({ token, onDataChanged }: AdminDashboardProps) {
-  const [subView, setSubView] = useState<'complaints' | 'citizens'>('complaints');
+  const initialFilters = readSavedAdminFilters();
+  const [subView, setSubView] = useState<AdminSubView>(initialFilters.subView);
   const [complaints, setComplaints] = useState<FaultReport[]>([]);
   const [citizens, setCitizens] = useState<CitizenSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  const [search, setSearch] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('all');
-  const [locationFilter, setLocationFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [search, setSearch] = useState(initialFilters.search);
+  const [categoryFilter, setCategoryFilter] = useState(initialFilters.categoryFilter);
+  const [locationFilter, setLocationFilter] = useState(initialFilters.locationFilter);
+  const [statusFilter, setStatusFilter] = useState(initialFilters.statusFilter);
+  const [datePreset, setDatePreset] = useState<DatePreset>(initialFilters.datePreset);
+  const [dateFrom, setDateFrom] = useState(initialFilters.dateFrom);
+  const [dateTo, setDateTo] = useState(initialFilters.dateTo);
 
   const [editing, setEditing] = useState<FaultReport | null>(null);
   const [nextStatus, setNextStatus] = useState<ComplaintStatus>('Pending');
@@ -48,7 +134,39 @@ export function AdminDashboard({ token, onDataChanged }: AdminDashboardProps) {
   const [proofPreview, setProofPreview] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    try {
+      const payload: SavedAdminFilters = {
+        subView,
+        search,
+        categoryFilter,
+        locationFilter,
+        statusFilter,
+        datePreset,
+        dateFrom,
+        dateTo,
+      };
+      sessionStorage.setItem(ADMIN_FILTERS_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore storage errors
+    }
+  }, [subView, search, categoryFilter, locationFilter, statusFilter, datePreset, dateFrom, dateTo]);
+
+  const isDateRangeInvalid = Boolean(dateFrom && dateTo && dateFrom > dateTo);
+
+  const applyDatePreset = (preset: Exclude<DatePreset, 'custom'>) => {
+    const bounds = getPresetBounds(preset);
+    setDatePreset(preset);
+    setDateFrom(bounds.from);
+    setDateTo(bounds.to);
+    setError(null);
+  };
+
   const loadComplaints = useCallback(async () => {
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      setError('Start date ("From") cannot be later than end date ("To").');
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -57,6 +175,8 @@ export function AdminDashboard({ token, onDataChanged }: AdminDashboardProps) {
         category: categoryFilter,
         location: locationFilter,
         status: statusFilter,
+        dateFrom,
+        dateTo,
       });
       setComplaints(res.complaints);
     } catch (err) {
@@ -64,7 +184,7 @@ export function AdminDashboard({ token, onDataChanged }: AdminDashboardProps) {
     } finally {
       setLoading(false);
     }
-  }, [token, search, categoryFilter, locationFilter, statusFilter]);
+  }, [token, search, categoryFilter, locationFilter, statusFilter, dateFrom, dateTo]);
 
   const loadCitizens = useCallback(async () => {
     try {
@@ -239,6 +359,17 @@ export function AdminDashboard({ token, onDataChanged }: AdminDashboardProps) {
           >
             Registered citizens
           </button>
+          <button
+            type="button"
+            onClick={() => setSubView('storage')}
+            className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              subView === 'storage'
+                ? 'bg-white text-emerald-800 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Storage &amp; Cloud Sync
+          </button>
         </div>
 
         {subView === 'complaints' && (
@@ -290,6 +421,82 @@ export function AdminDashboard({ token, onDataChanged }: AdminDashboardProps) {
         )}
       </div>
 
+      {subView === 'complaints' && (
+        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Calendar className="w-4 h-4 text-slate-400 shrink-0" />
+            <div className="inline-flex flex-wrap items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200/80">
+              {(
+                [
+                  { id: 'all', label: 'All time' },
+                  { id: 'today', label: 'Today' },
+                  { id: '7d', label: 'Last 7 days' },
+                  { id: '30d', label: 'Last 30 days' },
+                  { id: 'month', label: 'This month' },
+                ] as const
+              ).map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => applyDatePreset(preset.id)}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                    datePreset === preset.id
+                      ? 'bg-white text-blue-800 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
+              <span>From</span>
+              <input
+                type="date"
+                aria-label="Filter from date"
+                value={dateFrom}
+                max={dateTo || undefined}
+                onChange={(e) => {
+                  setDatePreset('custom');
+                  setDateFrom(e.target.value);
+                }}
+                className={`px-2.5 py-1.5 text-xs font-mono bg-white border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+                  isDateRangeInvalid ? 'border-red-400 text-red-700' : 'border-slate-300 text-slate-800'
+                }`}
+              />
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
+              <span>To</span>
+              <input
+                type="date"
+                aria-label="Filter to date"
+                value={dateTo}
+                min={dateFrom || undefined}
+                onChange={(e) => {
+                  setDatePreset('custom');
+                  setDateTo(e.target.value);
+                }}
+                className={`px-2.5 py-1.5 text-xs font-mono bg-white border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+                  isDateRangeInvalid ? 'border-red-400 text-red-700' : 'border-slate-300 text-slate-800'
+                }`}
+              />
+            </label>
+            {(dateFrom || dateTo) && (
+              <button
+                type="button"
+                onClick={() => applyDatePreset('all')}
+                className="px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              >
+                Clear dates
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {subView === 'complaints' ? (
         <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
           <table className="w-full text-left border-collapse">
@@ -314,7 +521,9 @@ export function AdminDashboard({ token, onDataChanged }: AdminDashboardProps) {
               ) : complaints.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-10 px-4 text-center text-slate-500">
-                    No complaints match your filters.
+                    {dateFrom || dateTo || search || locationFilter || categoryFilter !== 'all' || statusFilter !== 'all'
+                      ? 'No complaints match your active filters or selected date range.'
+                      : 'No complaints have been submitted yet.'}
                   </td>
                 </tr>
               ) : (
@@ -413,6 +622,17 @@ export function AdminDashboard({ token, onDataChanged }: AdminDashboardProps) {
             </tbody>
           </table>
         </div>
+      )}
+
+      {subView === 'storage' && (
+        <CloudStoragePanel
+          token={token}
+          onRestored={() => {
+            void loadComplaints();
+            void loadCitizens();
+            onDataChanged();
+          }}
+        />
       )}
 
       {editing && (
